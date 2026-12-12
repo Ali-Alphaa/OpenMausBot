@@ -1,0 +1,44 @@
+name: Check for upstream updates
+
+# Weekly: if milind-soni/OpenMausBot has commits this fork lacks, open (or retitle)
+# one pull request. Nothing is merged automatically.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency: upstream-check
+
+jobs:
+  check:
+    if: github.repository != 'milind-soni/OpenMausBot'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: milind-soni/OpenMausBot
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Open a pull request when upstream is ahead
+        run: |
+          set -euo pipefail
+          ahead=$(gh api "repos/$REPO/compare/main...${UPSTREAM%%/*}:main" --jq .ahead_by)
+          if [ "$ahead" = "0" ]; then
+            echo "Up to date with $UPSTREAM."
+            exit 0
+          fi
+          release=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          title="Upstream update: $release ($ahead new commits)"
+          body="Changes from $UPSTREAM. Release notes: https://github.com/$UPSTREAM/releases
+
+          Merge with **Create a merge commit** (not squash or rebase) so the next check stays accurate."
+          existing=$(gh pr list --repo "$REPO" --state open --json number,headRepositoryOwner \
+            --jq "[.[] | select(.headRepositoryOwner.login == \"${UPSTREAM%%/*}\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --repo "$REPO" --title "$title" --body "$body"
+          else
+            gh pr create --repo "$REPO" --base main --head "${UPSTREAM%%/*}:main" --title "$title" --body "$body"
+          fi
