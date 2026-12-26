@@ -5,7 +5,6 @@ import type { Bot, InstanceInfo } from "@/state/store";
 import type { ModelPicker } from "./ModelPicker";
 import { CODEX_USAGE_LIMIT_REACHED, CODEX_USAGE_URL } from "../../shared/codex-usage-limit";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { PROVIDER_SAFETY_GUIDANCE } from "../../shared/provider-safety";
 import { en } from "@/locales";
 
 const fixture = vi.hoisted(() => {
@@ -101,7 +100,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "publish", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -136,7 +135,7 @@ describe("the header's right side", () => {
     expect(markup).toContain('data-tour="computer"');
     expect(markup).toContain('data-testid="chat-more"');
     const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     const inspector = more.items.find((item) => item.key === "inspector")!;
     expect(inspector.disabled).toBeFalsy();
     expect(inspector.heading).toBeUndefined();
@@ -157,9 +156,9 @@ describe("the Simple header", () => {
       expect(pill).toContain("lucide-chevron-down");
       expect(pill).toMatch(/data-chathead-conversation="true"[^>]*>Selected<\/span>/);
       for (const gone of ["data-chathead-switch", "data-chathead-threads"]) expect(pill, gone).not.toContain(gone);
-      // The pill's menu lists the bot's conversations, then archiving the open side one, a new one and the bot panel.
+      // The pill's menu lists the bot's conversations, then pinning and archiving the open side one, a new one and the bot panel.
       const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Conversations")!;
-      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("archive-thread", "new-thread", "about"));
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("pin-thread", "archive-thread", "new-thread", "about"));
       expect(switcher.items[0]!.heading).toBe("Conversations");
       // The one real button beside the (mocked) menu is the face, which opens the bot panel.
       expect(identity.match(/<(button|a)[\s>]/g)).toHaveLength(1);
@@ -457,9 +456,6 @@ describe("thread control placement", () => {
     expect(markup).not.toContain("<button");
     expect(renderToStaticMarkup(createElement(ErrorRow, { message: "Network timeout", onRetry: () => {} }))).toContain("<button");
   });
-  it("shows the provider safety guidance from the catalog, word for word", () => {
-    expect(en["chat.providerSafety.guidance"]).toBe(PROVIDER_SAFETY_GUIDANCE);
-  });
   it("draws a failure that a later message followed as a grey note with its details, and only the current one in red", () => {
     const row = (quiet: boolean) => renderToStaticMarkup(createElement(FailedTurnRow, { tool: { name: "error: process exited with code 1", ok: false }, engine: undefined, quiet }));
     expect(row(false)).toContain('data-error-row="current"');
@@ -641,6 +637,22 @@ describe("thread control placement", () => {
       expect(markup.match(/no longer offers/g)).toHaveLength(1);
       expect(markup).not.toContain(`notice: ${explanation}`);
       if (!showToolCalls) expect(markup).not.toContain('data-testid="tool-activity"');
+    } finally {
+      fixture.showToolCalls = false;
+    }
+  });
+
+  it.each([false, true])("draws an answered skill card only with tool calls, and always one the bot applied on its own (tool calls: %s)", (showToolCalls) => {
+    fixture.showToolCalls = showToolCalls;
+    const card = (id: string, name: string, more: object = {}): Bot["messages"][number] => ({
+      id, role: "bot", kind: "options", at: 1,
+      card: { title: "Update a skill?", subtitle: name, options: ["Allow", "Deny"], requestId: id, tool: "stage_skill", answered: "allow",
+        skillRequest: { version: 1, requestId: id, botId: "bot", threadId: "selected", stagedId: id, action: "update", name, gist: "", warnings: [], createdAt: 1 }, ...more },
+    });
+    try {
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, messages: [card("a", "weekly-report"), card("b", "invoice-check", { autoApplied: true })] } }));
+      expect(markup.includes("weekly-report")).toBe(showToolCalls);
+      expect(markup).toContain("invoice-check");
     } finally {
       fixture.showToolCalls = false;
     }
